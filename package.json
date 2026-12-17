@@ -1,0 +1,17 @@
+{
+  "name": "nokluang-parts",
+  "version": "2.0.0",
+  "private": true,
+  "description": "นกเหลือง คลังอะไหล่ — EN spare-parts inventory (Phase 3: Neon + Vercel)",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "test": "node --test tests/rules.test.js",
+    "test:server": "NK_USE_PG=1 node --test tests/server.test.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0"
+  },
+  "devDependencies": {
+    "pg": "^8.13.0"
+  }
+}

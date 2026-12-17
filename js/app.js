@@ -9,9 +9,12 @@
   const R = E.role, S = E.request_status;
   const SESSION_KEY = 'nokluang_parts_session';
 
+  // Remote mode (Phase 3) when js/remote.js is loaded; otherwise local demo (Phase 1).
+  const REMOTE = !!window.NK_REMOTE;
   let store;
+  let needs_setup = false;
   try {
-    store = window.NK_DATA.create_store({ storage: window.localStorage });
+    store = REMOTE ? window.NK_REMOTE.create_remote_store() : window.NK_DATA.create_store({ storage: window.localStorage });
   } catch (e) {
     document.getElementById('app').innerHTML = '<div class="notice danger">' + esc(e.message) + '</div>';
     return;
@@ -63,6 +66,7 @@
 
   // ---------- session (demo role picker) ----------
   function current_user() {
+    if (REMOTE) return store.me();
     const id = localStorage.getItem(SESSION_KEY);
     if (!id) return null;
     return store.list_users().find((u) => u.user_id === id) || null;
@@ -105,6 +109,7 @@
     ['/balances', [R.EN_SUPERVISOR, R.AC], page_balances],
     ['/data', [R.EN_SUPERVISOR, R.AC], page_data],
     ['/more', [R.EN_SUPERVISOR], page_more],
+    ['/users', [R.EN_SUPERVISOR], page_users],
   ];
 
   function match_route(path) {
@@ -137,7 +142,7 @@
     const badges = { pending, mine_pending: pending };
     const nav = NAV[user.role].map((n) => {
       const active = path === n.href.slice(1) || path.startsWith(n.href.slice(1) + '/') ||
-        (n.href === '#/more' && /^\/(registry|data|requests|balances)/.test(path)) ||
+        (n.href === '#/more' && /^\/(registry|data|requests|balances|users)/.test(path)) ||
         (n.href === '#/search' && /^\/(part|request)\//.test(path));
       const b = n.badge && badges[n.badge] ? '<span class="badge">' + badges[n.badge] + '</span>' : '';
       return '<a href="' + n.href + '" class="' + (active ? 'active' : '') + '">' + icon(n.icon) + '<span>' + n.label + '</span>' + b + '</a>';
@@ -146,7 +151,7 @@
     app.innerHTML =
       '<header class="app-header">' + wordmark() +
         '<div class="header-user"><span class="user-chip" title="บทบาทจำลอง (demo)">' + esc(user.display_name) + ' · <b>' + esc(L.role[user.role]) + '</b></span>' +
-        '<button class="btn-switch" data-action="switch-role">เปลี่ยน</button></div>' +
+        '<button class="btn-switch" data-action="switch-role">' + (REMOTE ? 'ออกจากระบบ' : 'เปลี่ยน') + '</button></div>' +
       '</header>' +
       '<nav class="app-nav" aria-label="เมนูหลัก">' + nav + '</nav>' +
       '<main class="app-main" id="page"></main>';
@@ -157,6 +162,7 @@
   const wordmark = () => '<div class="wordmark"><span class="bird">นกเหลือง</span><span class="sub">คลังอะไหล่</span></div>';
 
   function render_login() {
+    if (REMOTE) { render_remote_login(); return; }
     const users = store.list_users();
     const groups = [R.EN_TECHNICIAN, R.EN_SUPERVISOR, R.AC].map((role) => {
       const ic = role === R.EN_TECHNICIAN ? 'wrench' : role === R.EN_SUPERVISOR ? 'shield' : 'chart';
@@ -173,6 +179,80 @@
       '</main>';
   }
 
+  // ---------- remote login / first-run setup ----------
+  function render_remote_login() {
+    const setup = needs_setup;
+    app.innerHTML =
+      '<main class="app-main" style="max-width:480px">' +
+        '<div class="login-hero">' + wordmark() + '<p style="margin:8px 0 0;opacity:.9">ระบบคลังอะไหล่กลาง แผนก EN · สาขา WAG และ QW</p></div>' +
+        '<form class="card stack" id="lf" novalidate style="margin-top:12px">' +
+          (setup
+            ? '<h2>ตั้งค่าครั้งแรก</h2><div class="notice info">' + icon('info') + '<div>สร้างบัญชีหัวหน้างาน EN คนแรก หลังจากนี้หน้านี้จะปิดถาวร และการเพิ่มผู้ใช้คนอื่นต้องทำผ่านเมนู "ผู้ใช้งาน"</div></div>' +
+              '<label class="field"><span>ชื่อที่แสดง <span class="req">*</span></span><input class="input" name="display_name" maxlength="60" autocomplete="name"></label>'
+            : '<h2>เข้าสู่ระบบ</h2>') +
+          '<label class="field"><span>ชื่อผู้ใช้ <span class="req">*</span></span><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32"></label>' +
+          '<label class="field"><span>รหัสผ่าน <span class="req">*</span></span><input class="input" name="password" type="password" autocomplete="' + (setup ? 'new-password' : 'current-password') + '" maxlength="128">' + (setup ? '<div class="hint">อย่างน้อย 8 ตัวอักษร</div>' : '') + '</label>' +
+          (setup ? '<label class="field"><span>ยืนยันรหัสผ่าน <span class="req">*</span></span><input class="input" name="password2" type="password" autocomplete="new-password" maxlength="128"></label>' +
+            '<label class="row" style="gap:8px"><input type="checkbox" name="load_sample" checked style="width:22px;height:22px"> โหลดรายการอะไหล่ตัวอย่าง (ลบ/แก้ภายหลังได้)</label>' : '') +
+          '<div id="lerr"></div>' +
+          '<button class="btn btn-primary btn-block btn-lg">' + (setup ? 'สร้างบัญชีและเข้าสู่ระบบ' : 'เข้าสู่ระบบ') + '</button>' +
+          (setup ? '' : '<p class="small muted" style="margin:0">ลืมรหัสผ่าน ติดต่อหัวหน้างาน EN เพื่อตั้งรหัสใหม่</p>') +
+        '</form></main>';
+    $('#lf').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      if (setup && fd.password !== fd.password2) { $('#lerr').innerHTML = '<div class="error-text">รหัสผ่านทั้งสองช่องไม่ตรงกัน</div>'; return; }
+      const job = setup
+        ? () => store.setup({ display_name: fd.display_name, username: fd.username, password: fd.password, load_sample: !!fd.load_sample })
+        : () => store.login(fd.username, fd.password);
+      attempt(job).then((u) => {
+        if (!u) return;
+        needs_setup = false;
+        location.hash = HOME[u.role];
+        render();
+      });
+    });
+    const first = $('#lf input'); if (first) first.focus();
+  }
+
+  // ---------- user management (remote, supervisor) ----------
+  function page_users(el, user) {
+    const users = store.list_users();
+    const role_opts = Object.values(R).map((r) => '<option value="' + r + '">' + esc(L.role[r]) + '</option>').join('');
+    el.innerHTML = back_link('#/more', 'เพิ่มเติม') +
+      '<div class="page-head"><h1>ผู้ใช้งาน</h1><span class="spacer"></span><button class="btn btn-primary" data-action="add-user">' + icon('plus') + 'เพิ่มผู้ใช้</button></div>' +
+      '<div class="notice info" style="margin-bottom:12px">' + icon('info') + '<div>เก็บเฉพาะชื่อที่แสดง ชื่อผู้ใช้ และบทบาท ไม่เก็บเบอร์โทรหรือเลขบัตร</div></div>' +
+      '<div class="stack">' + users.map((u) =>
+        '<div class="card row" style="justify-content:space-between">' +
+          '<div><div class="name" style="font-weight:600">' + esc(u.display_name) + (u.user_id === user.user_id ? ' <span class="chip brand">คุณ</span>' : '') + '</div>' +
+          '<div class="small muted mono">' + esc(u.username || '') + ' · ' + esc(L.role[u.role]) + '</div>' +
+          (u.is_active ? '' : '<span class="chip inactive">ปิดบัญชี</span>') + '</div>' +
+          '<div class="row" style="gap:8px"><button class="btn btn-outline" data-action="reset-pw" data-id="' + u.user_id + '">ตั้งรหัสใหม่</button>' +
+          (u.user_id === user.user_id ? '' : '<button class="btn ' + (u.is_active ? 'btn-danger' : 'btn-outline') + '" data-action="toggle-user" data-id="' + u.user_id + '">' + (u.is_active ? 'ปิดบัญชี' : 'เปิดบัญชี') + '</button>') +
+          '</div></div>').join('') + '</div>';
+    page_actions['add-user'] = () => open_dialog(
+      '<h2>เพิ่มผู้ใช้</h2><div class="stack" style="margin-top:12px">' +
+      '<label class="field"><span>ชื่อที่แสดง <span class="req">*</span></span><input class="input" name="display_name" maxlength="60"></label>' +
+      '<label class="field"><span>ชื่อผู้ใช้ <span class="req">*</span></span><input class="input" name="username" autocapitalize="none" spellcheck="false" maxlength="32"><div class="hint">a-z, 0-9, . _ - ยาว 3-32 ตัว</div></label>' +
+      '<label class="field"><span>บทบาท <span class="req">*</span></span><select class="input" name="role">' + role_opts + '</select></label>' +
+      '<label class="field"><span>รหัสผ่านเริ่มต้น <span class="req">*</span></span><input class="input" name="password" type="password" autocomplete="new-password" maxlength="128"><div class="hint">อย่างน้อย 8 ตัว แจ้งผู้ใช้ด้วยตัวเอง</div></label></div>' +
+      '<div class="actions"><button type="button" class="btn btn-outline" data-close>ยกเลิก</button><button class="btn btn-primary">เพิ่ม</button></div>',
+      (fd) => { attempt(() => store.create_user(user.user_id, Object.fromEntries(fd)), 'เพิ่มผู้ใช้แล้ว').then((ok) => { if (ok) render(); }); });
+    page_actions['reset-pw'] = (id) => {
+      const u = users.find((x) => x.user_id === id);
+      open_dialog('<h2>ตั้งรหัสผ่านใหม่</h2><p>' + esc(u.display_name) + ' จะถูกออกจากระบบทุกเครื่อง</p>' +
+        '<label class="field"><span>รหัสผ่านใหม่ <span class="req">*</span></span><input class="input" name="password" type="password" autocomplete="new-password" maxlength="128"><div class="hint">อย่างน้อย 8 ตัว</div></label>' +
+        '<div class="actions"><button type="button" class="btn btn-outline" data-close>ยกเลิก</button><button class="btn btn-primary">บันทึก</button></div>',
+        (fd) => { attempt(() => store.reset_password(user.user_id, id, fd.get('password')), 'ตั้งรหัสผ่านใหม่แล้ว').then((ok) => { if (ok && id === user.user_id) { location.hash = '#/login'; render(); } }); });
+    };
+    page_actions['toggle-user'] = (id) => {
+      const u = users.find((x) => x.user_id === id);
+      confirm_dialog((u.is_active ? 'ปิดบัญชี ' : 'เปิดบัญชี ') + u.display_name + '?', u.is_active ? 'ผู้ใช้จะเข้าสู่ระบบไม่ได้และถูกออกจากระบบทันที ประวัติเดิมยังอยู่ครบ' : 'ผู้ใช้จะเข้าสู่ระบบได้อีกครั้ง',
+        u.is_active ? 'ปิดบัญชี' : 'เปิดบัญชี', u.is_active ? 'btn-danger' : 'btn-primary',
+        () => { attempt(() => store.set_user_active(user.user_id, id, !u.is_active), 'บันทึกแล้ว').then((ok) => { if (ok) render(); }); });
+    };
+  }
+
   // ---------- toast + dialog ----------
   function toast(msg, kind) {
     let wrap = $('.toast-wrap');
@@ -184,16 +264,24 @@
     setTimeout(() => t.remove(), kind === 'err' ? 4500 : 2800);
   }
   // Runs a store call; shows Thai error on DomainError. Returns result or null.
+  // Always returns a Promise of the result (or null on error). Works for sync (local) and async (remote) stores.
+  let busy = false;
   function attempt(fn, ok_msg) {
-    try { const r = fn(); if (ok_msg) toast(ok_msg, 'ok'); return r === undefined ? true : r; }
-    catch (e) {
+    if (busy) return Promise.resolve(null); // prevent double submit
+    busy = true;
+    document.body.classList.add('busy');
+    return Promise.resolve().then(fn).then((r) => {
+      if (ok_msg) toast(ok_msg, 'ok');
+      return r === undefined ? true : r;
+    }).catch((e) => {
       if (e && e.name === 'DomainError') {
+        if (e.code === 'UNAUTHENTICATED') { toast('หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่', 'err'); location.hash = '#/login'; render(); return null; }
         const extra = e.details && e.details.errors ? '\n' + e.details.errors.slice(0, 5).join('\n') : '';
         toast(e.message + extra, 'err');
         return null;
       }
       console.error(e); toast('เกิดข้อผิดพลาด: ' + e.message, 'err'); return null;
-    }
+    }).finally(() => { busy = false; document.body.classList.remove('busy'); });
   }
 
   function open_dialog(html, on_submit) {
@@ -370,11 +458,12 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       if (!fd.get('branch_id')) { $('#br_err').innerHTML = '<div class="error-text">กรุณาเลือกสาขา</div>'; $('#branch').classList.add('invalid'); }
-      const r = attempt(() => store.create_request(user.user_id, {
+      attempt(() => store.create_request(user.user_id, {
         part_id: p.part_id, qty: fd.get('qty'), branch_id: fd.get('branch_id'), job_ref: fd.get('job_ref'), form_opened_at,
-      }), 'ส่งคำขอแล้ว รอหัวหน้าอนุมัติ');
-      if (r) location.hash = '#/my-requests';
-      else validate();
+      }), 'ส่งคำขอแล้ว รอหัวหน้าอนุมัติ').then((r) => {
+        if (r) location.hash = '#/my-requests';
+        else if (document.getElementById('qty')) validate();
+      });
     });
   }
 
@@ -394,7 +483,7 @@
     };
     draw();
     page_actions.cancel = (id) => confirm_dialog('ยกเลิกคำขอนี้?', 'ยอดที่จองไว้จะถูกคืนให้คนอื่นเบิกได้', 'ยืนยันยกเลิก', 'btn-danger', () => {
-      if (attempt(() => store.cancel_request(user.user_id, id), 'ยกเลิกคำขอแล้ว')) render();
+      attempt(() => store.cancel_request(user.user_id, id), 'ยกเลิกคำขอแล้ว').then((ok) => { if (ok) render(); });
     });
   }
 
@@ -411,7 +500,7 @@
       const r = store.list_requests(user.user_id).find((x) => x.request_id === id);
       const p = store.get_part(r.part_id);
       confirm_dialog('อนุมัติคำขอ?', 'ตัดยอด <b>' + esc(p.name_th) + '</b> จำนวน <b>' + r.qty + ' ' + esc(p.unit) + '</b> ให้ ' + esc(user_name(r.requested_by)), 'อนุมัติ', 'btn-ok', () => {
-        if (attempt(() => store.approve_request(user.user_id, id), 'อนุมัติแล้ว ตัดยอดเรียบร้อย')) render();
+        attempt(() => store.approve_request(user.user_id, id), 'อนุมัติแล้ว ตัดยอดเรียบร้อย').then(() => render());
       });
     };
     page_actions.reject = (id) => {
@@ -419,7 +508,7 @@
         '<div class="actions"><button type="button" class="btn btn-outline" data-close>ยกเลิก</button><button class="btn btn-danger" style="background:var(--danger);color:#fff">ยืนยันปฏิเสธ</button></div>',
       (fd, ov) => {
         if (!String(fd.get('reason') || '').trim()) { $('[data-err]', ov).innerHTML = '<div class="error-text">กรุณาใส่เหตุผลที่ปฏิเสธ</div>'; return false; }
-        if (attempt(() => store.reject_request(user.user_id, id, fd.get('reason')), 'ปฏิเสธคำขอแล้ว คืนยอดจอง')) render();
+        attempt(() => store.reject_request(user.user_id, id, fd.get('reason')), 'ปฏิเสธคำขอแล้ว คืนยอดจอง').then(() => render());
       });
     };
   }
@@ -451,9 +540,8 @@
       e.preventDefault();
       if (!part_id) { toast('กรุณาเลือกอะไหล่', 'err'); return; }
       const fd = new FormData(e.target);
-      if (attempt(() => store.receive_stock(user.user_id, { part_id, qty: fd.get('qty'), reason: fd.get('reason') }), 'บันทึกรับเข้าแล้ว')) {
-        location.hash = '#/part/' + part_id;
-      }
+      attempt(() => store.receive_stock(user.user_id, { part_id, qty: fd.get('qty'), reason: fd.get('reason') }), 'บันทึกรับเข้าแล้ว')
+        .then((ok) => { if (ok) location.hash = '#/part/' + part_id; });
     });
   }
 
@@ -481,9 +569,8 @@
       e.preventDefault();
       if (!part_id) { toast('กรุณาเลือกอะไหล่', 'err'); return; }
       const fd = new FormData(e.target);
-      if (attempt(() => store.adjust_stock(user.user_id, { part_id, new_on_hand: fd.get('new_on_hand'), reason: fd.get('reason') }), 'ปรับยอดแล้ว')) {
-        location.hash = '#/part/' + part_id;
-      }
+      attempt(() => store.adjust_stock(user.user_id, { part_id, new_on_hand: fd.get('new_on_hand'), reason: fd.get('reason') }), 'ปรับยอดแล้ว')
+        .then((ok) => { if (ok) location.hash = '#/part/' + part_id; });
     });
   }
 
@@ -523,11 +610,11 @@
     $('#f').addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
-      const r = attempt(() => is_new ? store.create_part(user.user_id, fd) : store.update_part(user.user_id, p.part_id, fd), 'บันทึกทะเบียนแล้ว');
-      if (r) location.hash = '#/part/' + r.part_id;
+      attempt(() => is_new ? store.create_part(user.user_id, fd) : store.update_part(user.user_id, p.part_id, fd), 'บันทึกทะเบียนแล้ว')
+        .then((r) => { if (r) location.hash = '#/part/' + r.part_id; });
     });
     page_actions['toggle-active'] = () => {
-      if (attempt(() => store.set_part_active(user.user_id, p.part_id, !p.is_active), p.is_active ? 'ปิดใช้งานแล้ว' : 'เปิดใช้งานแล้ว')) render();
+      attempt(() => store.set_part_active(user.user_id, p.part_id, !p.is_active), p.is_active ? 'ปิดใช้งานแล้ว' : 'เปิดใช้งานแล้ว').then((ok) => { if (ok) render(); });
     };
   }
 
@@ -564,6 +651,7 @@
       '<a href="#/balances">' + icon('chart') + '<div><b>ยอดคงเหลือทั้งหมด</b><div class="small muted">ตารางยอดทุกรายการ</div></div></a>' +
       '<a href="#/requests">' + icon('list') + '<div><b>คำขอเบิกทั้งหมด</b><div class="small muted">ประวัติคำขอทุกสถานะ</div></div></a>' +
       '<a href="#/data">' + icon('db') + '<div><b>Export / Import</b><div class="small muted">สำรองและนำเข้าข้อมูล</div></div></a>' +
+      (REMOTE ? '<a href="#/users">' + icon('user') + '<div><b>ผู้ใช้งาน</b><div class="small muted">เพิ่มบัญชี ตั้งรหัสผ่านใหม่ ปิดบัญชี</div></div></a>' : '') +
       '</div></div>';
   }
 
@@ -579,16 +667,17 @@
     const is_sup = user.role === R.EN_SUPERVISOR;
     const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     el.innerHTML = (is_sup ? back_link('#/more', 'เพิ่มเติม') : '') + '<div class="page-head"><h1>Export / Import</h1></div>' +
-      '<div class="notice warn" style="margin-bottom:12px">' + icon('warn') + '<div><b>ข้อมูลเก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น</b> ไม่ซิงก์ข้ามเครื่อง ถ้าล้างข้อมูลเบราว์เซอร์ข้อมูลจะหาย กรุณา Export JSON สำรองสม่ำเสมอ</div></div>' +
+      (REMOTE ? '<div class="notice info" style="margin-bottom:12px">' + icon('info') + '<div>ข้อมูลเก็บบนเซิร์ฟเวอร์กลาง ทุกเครื่องเห็นข้อมูลชุดเดียวกัน แนะนำ Export JSON สำรองทุกสัปดาห์</div></div>'
+        : '<div class="notice warn" style="margin-bottom:12px">' + icon('warn') + '<div><b>ข้อมูลเก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น</b> ไม่ซิงก์ข้ามเครื่อง ถ้าล้างข้อมูลเบราว์เซอร์ข้อมูลจะหาย กรุณา Export JSON สำรองสม่ำเสมอ</div></div>') +
       '<div class="grid-2"><div class="card stack"><h2>' + icon('download').replace('<svg', '<svg style="width:20px;height:20px;vertical-align:-3px"') + ' Export</h2>' +
         '<button class="btn btn-primary btn-block" data-action="exp-json">สำรองทั้งหมด (JSON)</button>' +
         '<button class="btn btn-outline btn-block" data-action="exp-csv" data-entity="parts">ทะเบียนอะไหล่ (CSV)</button>' +
         '<button class="btn btn-outline btn-block" data-action="exp-csv" data-entity="stock_movements">ความเคลื่อนไหวสต็อก (CSV)</button>' +
         '<button class="btn btn-outline btn-block" data-action="exp-csv" data-entity="withdrawal_requests">คำขอเบิก (CSV)</button></div>' +
       (is_sup ? '<div class="card stack"><h2>' + icon('upload').replace('<svg', '<svg style="width:20px;height:20px;vertical-align:-3px"') + ' Import</h2>' +
-        '<label class="field"><span>กู้คืนจากไฟล์สำรอง (JSON)</span><input class="input" type="file" accept=".json,application/json" id="imp_json"><div class="hint">แทนที่ข้อมูลทั้งหมดในเครื่องนี้</div></label>' +
+        (REMOTE ? '' : '<label class="field"><span>กู้คืนจากไฟล์สำรอง (JSON)</span><input class="input" type="file" accept=".json,application/json" id="imp_json"><div class="hint">แทนที่ข้อมูลทั้งหมดในเครื่องนี้</div></label>') +
         '<label class="field"><span>นำเข้าทะเบียนอะไหล่ (CSV)</span><input class="input" type="file" accept=".csv,text/csv" id="imp_csv"><div class="hint">คอลัมน์: part_code, name_th, category, unit (is_active ไม่บังคับ) · รหัสที่มีอยู่จะถูกอัปเดต · ไม่นำเข้ายอด</div></label>' +
-        '<hr style="border:0;border-top:1px solid var(--drt-gray)"><button class="btn btn-danger btn-block" data-action="reset-demo">รีเซ็ตเป็นข้อมูลตัวอย่าง</button></div>' : '') +
+        (REMOTE ? '' : '<hr style="border:0;border-top:1px solid var(--drt-gray)"><button class="btn btn-danger btn-block" data-action="reset-demo">รีเซ็ตเป็นข้อมูลตัวอย่าง</button>') + '</div>' : '') +
       '</div>';
     page_actions['exp-json'] = () => { download('nokluang-parts-backup-' + stamp() + '.json', store.export_json(), 'application/json'); toast('ดาวน์โหลดไฟล์สำรองแล้ว', 'ok'); };
     page_actions['exp-csv'] = (id, btn) => { const ent = btn.dataset.entity; download('nokluang-parts-' + ent + '-' + stamp() + '.csv', store.export_csv(ent), 'text/csv;charset=utf-8'); toast('ดาวน์โหลด CSV แล้ว', 'ok'); };
@@ -599,13 +688,15 @@
       rd.onload = () => { fn(String(rd.result), f.name); input.value = ''; };
       rd.readAsText(f, 'utf-8');
     });
-    read($('#imp_json'), (text, name) => confirm_dialog('กู้คืนจาก ' + name + '?', 'ข้อมูลปัจจุบันในเครื่องนี้จะถูกแทนที่ทั้งหมด แนะนำให้ Export สำรองก่อน', 'กู้คืน', 'btn-primary', () => {
-      const r = attempt(() => store.import_json(user.user_id, text));
-      if (r) { toast('กู้คืนแล้ว: อะไหล่ ' + r.parts + ', movement ' + r.stock_movements + ', คำขอ ' + r.withdrawal_requests, 'ok'); if (!current_user()) set_user(null); render(); }
+    if (!REMOTE) read($('#imp_json'), (text, name) => confirm_dialog('กู้คืนจาก ' + name + '?', 'ข้อมูลปัจจุบันในเครื่องนี้จะถูกแทนที่ทั้งหมด แนะนำให้ Export สำรองก่อน', 'กู้คืน', 'btn-primary', () => {
+      attempt(() => store.import_json(user.user_id, text)).then((r) => {
+        if (r) { toast('กู้คืนแล้ว: อะไหล่ ' + r.parts + ', movement ' + r.stock_movements + ', คำขอ ' + r.withdrawal_requests, 'ok'); if (!current_user()) set_user(null); render(); }
+      });
     }));
     read($('#imp_csv'), (text) => {
-      const r = attempt(() => store.import_parts_csv(user.user_id, text));
-      if (r) toast('นำเข้าแล้ว: เพิ่ม ' + r.created + ', อัปเดต ' + r.updated, 'ok');
+      attempt(() => store.import_parts_csv(user.user_id, text)).then((r) => {
+        if (r) toast('นำเข้าแล้ว: เพิ่ม ' + r.created + ', อัปเดต ' + r.updated, 'ok');
+      });
     });
     page_actions['reset-demo'] = () => confirm_dialog('รีเซ็ตข้อมูล?', 'ข้อมูลทั้งหมดในเครื่องนี้จะถูกลบและแทนด้วยข้อมูลตัวอย่าง', 'รีเซ็ต', 'btn-danger', () => {
       store.reset_demo(); set_user(null); toast('รีเซ็ตแล้ว', 'ok'); location.hash = '#/login'; render();
@@ -619,12 +710,33 @@
     if (!b) return;
     const a = b.dataset.action;
     if (a === 'pick-user') { set_user(b.dataset.id); location.hash = HOME[current_user().role]; render(); return; }
-    if (a === 'switch-role') { set_user(null); location.hash = '#/login'; return; }
+    if (a === 'switch-role') {
+      if (REMOTE) { store.logout().finally(() => { location.hash = '#/login'; render(); }); return; }
+      set_user(null); location.hash = '#/login'; return;
+    }
     if (page_actions[a]) { e.preventDefault(); page_actions[a](b.dataset.id, b); }
   });
   window.addEventListener('hashchange', () => { page_actions = {}; render(); });
   // Re-render when another tab on this device changes data.
-  window.addEventListener('storage', (e) => { if (e.key === window.NK_DATA.STORAGE_KEY && !document.querySelector('.overlay')) render(); });
+  window.addEventListener('storage', (e) => { if (!REMOTE && e.key === window.NK_DATA.STORAGE_KEY && !document.querySelector('.overlay')) render(); });
 
-  render();
+  // Remote: refresh shared data periodically and when the tab becomes visible.
+  function quiet_refresh() {
+    if (!REMOTE || !store.me() || busy) return;
+    store.refresh().then(() => {
+      const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+      const live = /^#\/(queue|my-requests|balances|requests)/.test(location.hash);
+      if (live && !typing && !document.querySelector('.overlay')) render();
+    }).catch(() => { /* ignore; next user action will surface errors */ });
+  }
+
+  if (REMOTE) {
+    app.innerHTML = '<main class="app-main"><p class="muted">กำลังโหลด…</p></main>';
+    store.boot().then((r) => { needs_setup = r.needs_setup; render(); })
+      .catch((e) => { app.innerHTML = '<main class="app-main"><div class="notice danger">' + esc(e.message) + '</div></main>'; });
+    setInterval(quiet_refresh, 30000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') quiet_refresh(); });
+  } else {
+    render();
+  }
 })();

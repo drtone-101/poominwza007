@@ -1,0 +1,7 @@
+tests/
+screenshots/
+db/
+node_modules/
+PRD-nokluang-parts.md
+nokluang-parts.html
+*.md

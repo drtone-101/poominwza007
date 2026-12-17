@@ -1,5 +1,26 @@
 # Changelog — nokluang-parts
 
+## v2.0.0 — 2026-12-17 (Phase 3: Neon + Vercel, approved by พี/เนย)
+
+### Added
+- Postgres schema `db/schema.sql` on Neon (Singapore): enums, tables per PRD 11, `stock_balance` view, append-only trigger on `stock_movements` (BR-10 enforced in DB).
+- Least-privilege DB role `nk_app` (`db/grants.sql`): no DELETE on parts/requests, INSERT-only on movements.
+- Vercel Function `api/index.js` + `server/service.js`: all business rules BR-01..BR-11 run server-side in transactions with row locks (no overselling across devices, no double approval).
+- Real login (username + password, scrypt hashes, HttpOnly/Secure/SameSite session cookie, 7-day sessions, lockout after 5 failed attempts / 15 min). First-run setup page creates the first supervisor, then closes.
+- Supervisor user management: add user, reset password (logs the user out everywhere), deactivate/reactivate.
+- `js/remote.js`: API-backed store with the same read surface as `js/data.js`; UI auto-refreshes every 30 s.
+- Security headers (CSP, HSTS, X-Frame-Options, nosniff) in `vercel.json`; CSRF header check on all mutations.
+- 14 server tests against real Postgres (`tests/server.test.js`), incl. concurrency tests.
+
+### Data model changes (PRD section 11)
+- `user`: added `username` (unique, a-z0-9._-), `password_hash`, `is_active`, `created_at`. Still no phone/ID numbers (NFR-03).
+- New auth tables `sessions`, `login_attempts` (not business entities).
+- Plan said `auth_user_id` via Neon Auth; implemented self-managed username login in the same DB instead (no email needed, no extra service).
+
+### Changed
+- In the deployed (remote) version, JSON full-restore and "reset demo" are removed; parts CSV import and all exports remain.
+- `nokluang-parts.html` single file stays the offline local demo (Phase 1 behaviour).
+
 ## v1.0.1 — 2026-12-17
 - Added single-file build `nokluang-parts.html` (CSS, JS and Prompt font inlined) that opens directly from disk. No logic or data model change.
 
